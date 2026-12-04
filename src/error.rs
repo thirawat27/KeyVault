@@ -19,6 +19,8 @@ pub enum Error {
     State(&'static str),
     /// A file or stored blob is not in the expected format.
     Format(String),
+    /// The vault file was made by an earlier, incompatible build (its format version).
+    OldFormat(i64),
     /// Operating system randomness or KDF failure.
     Crypto(String),
     Db(rusqlite::Error),
@@ -38,6 +40,10 @@ impl fmt::Display for Error {
             Error::Locked => write!(f, "The vault is locked"),
             Error::State(s) => write!(f, "{s}"),
             Error::Format(s) => write!(f, "Bad format: {s}"),
+            Error::OldFormat(v) => write!(
+                f,
+                "This vault file was made by an earlier test build of KeyVault (format {v}) and cannot be opened by this version"
+            ),
             Error::Crypto(s) => write!(f, "Crypto error: {s}"),
             Error::Db(e) => write!(f, "Database error: {e}"),
             Error::Io(e) => write!(f, "File error: {e}"),

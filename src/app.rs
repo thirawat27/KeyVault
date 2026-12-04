@@ -14,13 +14,14 @@ use secrecy::{ExposeSecret, SecretString};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::clip::Clip;
+use crate::os::{self, LockSignal};
 use crate::theme::{self, ACCENT, BORDER, CARD, DANGER, MUTED, OK, WARN, WEAK};
-use crate::winsys::{self, LockSignal};
+use crate::update::{self, Updater};
 use egui_phosphor::regular as I;
 
 const THAI_FONT: &[u8] = include_bytes!("../assets/fonts/NotoSansThai-Regular.ttf");
 const MAX_ATTACHMENT: u64 = 10 * 1024 * 1024;
-const MIN_PASSWORD_CHARS: usize = 8;
+const MIN_PASSWORD_CHARS: usize = 12;
 /// Target time for one master-password derivation.
 const KDF_TARGET_MS: u128 = 700;
 const SIDEBAR_WIDTH: f32 = 230.0;
@@ -65,6 +66,8 @@ struct SettingsForm {
     new_pw: Zeroizing<String>,
     new_pw2: Zeroizing<String>,
     backup_pw: Zeroizing<String>,
+    /// The password of the backup file being restored (may differ from ours).
+    restore_pw: Zeroizing<String>,
 }
 
 enum Status {
@@ -83,6 +86,11 @@ enum RowAction {
 pub struct KeyVaultApp {
     vault: Option<Vault>,
     open_error: Option<String>,
+    /// Set when the file is from an earlier build; offers to move it aside.
+    old_format: bool,
+    db_path: std::path::PathBuf,
+    /// The optional startup update check runs once, after a clean unlock.
+    startup_check_done: bool,
     settings: Settings,
     screen: Screen,
     pw: Zeroizing<String>,
@@ -103,6 +111,7 @@ pub struct KeyVaultApp {
     confirm_import_backup: Option<Zeroizing<Vec<u8>>>,
     edit: EditState,
     form: SettingsForm,
+    updater: Updater,
 }
 
 impl KeyVaultApp {
@@ -110,11 +119,15 @@ impl KeyVaultApp {
         install_fonts(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
-        let lock_signal = winsys::start_lock_watcher(Box::new(move || ctx.request_repaint()));
+        let lock_signal = os::start_lock_watcher(Box::new(move || ctx.request_repaint()));
 
-        let (vault, open_error) = match Vault::open(db_path) {
-            Ok(v) => (Some(v), None),
-            Err(e) => (None, Some(format!("{e}\n{}", db_path.display()))),
+        let (vault, open_error, old_format) = match Vault::open(db_path) {
+            Ok(v) => (Some(v), None, false),
+            Err(e) => (
+                None,
+                Some(format!("{e}\n{}", db_path.display())),
+                matches!(e, Error::OldFormat(_)),
+            ),
         };
         let mut settings = vault
             .as_ref()
@@ -125,7 +138,7 @@ impl KeyVaultApp {
             .and_then(|v| v.language_chosen().ok())
             .unwrap_or(false)
         {
-            settings.thai = winsys::system_is_thai();
+            settings.thai = os::system_is_thai();
         }
         let initialized = vault
             .as_ref()
@@ -134,6 +147,9 @@ impl KeyVaultApp {
         KeyVaultApp {
             vault,
             open_error,
+            old_format,
+            db_path: db_path.to_path_buf(),
+            startup_check_done: false,
             settings,
             screen: if initialized {
                 Screen::Unlock
@@ -158,6 +174,7 @@ impl KeyVaultApp {
             confirm_import_backup: None,
             edit: EditState::default(),
             form: SettingsForm::default(),
+            updater: Updater::new(),
         }
     }
 
@@ -196,7 +213,14 @@ impl KeyVaultApp {
         if let Some(v) = self.vault.as_mut() {
             v.lock();
         }
+        // Wipe decrypted details from memory, not just drop them.
+        for e in &mut self.entries {
+            e.meta.zeroize();
+        }
         self.entries.clear();
+        self.search.zeroize();
+        self.filter_service.zeroize();
+        self.filter_tag.zeroize();
         self.revealed = None;
         self.edit = EditState::default();
         self.form = SettingsForm::default();
@@ -228,9 +252,40 @@ impl KeyVaultApp {
         }
     }
 
+    fn poll_update(&mut self, ctx: &egui::Context) {
+        if !self.updater.poll() {
+            return;
+        }
+        match &self.updater.state {
+            update::State::Available(r) => {
+                let msg = if self.settings.thai {
+                    format!("มีเวอร์ชันใหม่ {} ดูได้ที่ ตั้งค่า", r.version)
+                } else {
+                    format!("Version {} is available (see Settings)", r.version)
+                };
+                self.ok(msg);
+            }
+            update::State::InstallerStarted => {
+                // Let the installer replace the files: lock and close.
+                self.lock(ctx);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            update::State::Failed(e) => {
+                let msg = format!("{}: {e}", self.t("อัปเดตไม่สำเร็จ", "Update failed"));
+                self.err(msg);
+            }
+            _ => {}
+        }
+    }
+
     fn toggle_language(&mut self) {
         self.settings.thai = !self.settings.thai;
-        self.save_settings();
+        let thai = self.settings.thai;
+        if let Some(v) = self.vault.as_mut()
+            && let Err(e) = v.set_language(thai)
+        {
+            self.err(e);
+        }
     }
 
     // ------------------------------------------------------------------ create / unlock
@@ -307,12 +362,12 @@ impl KeyVaultApp {
             let n = self.pw.chars().count();
             let (strength, color) = match n {
                 0 => ("", MUTED),
-                1..=7 => (t("สั้นเกินไป", "Too short"), DANGER),
-                8..=11 => (t("พอใช้ แนะนำ 12 ตัวขึ้นไป", "OK, 12+ is better"), WARN),
+                1..=11 => (t("สั้นเกินไป ต้อง 12 ตัวขึ้นไป", "Too short: 12 or more"), DANGER),
+                12..=15 => (t("พอใช้ ยิ่งยาวยิ่งดี", "OK; longer is better"), WARN),
                 _ => (t("ดี", "Good"), OK),
             };
             if n > 0 {
-                let frac = (n as f32 / 16.0).min(1.0);
+                let frac = (n as f32 / 20.0).min(1.0);
                 ui.add(egui::ProgressBar::new(frac).fill(color).desired_height(4.0));
                 ui.label(RichText::new(strength).color(color).size(12.5));
             }
@@ -339,7 +394,10 @@ impl KeyVaultApp {
 
         if submit {
             if self.pw.chars().count() < MIN_PASSWORD_CHARS {
-                self.err(self.t("รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร", "Use at least 8 characters"));
+                self.err(self.t(
+                    "รหัสผ่านต้องยาวอย่างน้อย 12 ตัวอักษร (แนะนำเป็นคำหลายคำต่อกัน)",
+                    "Use at least 12 characters (a few random words work well)",
+                ));
             } else if *self.pw != *self.pw2 {
                 self.err(self.t("รหัสผ่านสองช่องไม่ตรงกัน", "The two passwords differ"));
             } else if let Some(v) = self.vault.as_mut() {
@@ -469,6 +527,19 @@ impl KeyVaultApp {
                 self.status = None;
                 self.screen = Screen::List;
                 self.last_activity = Instant::now();
+                // Settings are covered by the integrity index: trust them only if it holds.
+                let fresh = self
+                    .vault
+                    .as_ref()
+                    .and_then(|v| (!v.is_tampered()).then(|| v.settings().ok()).flatten());
+                let thai = self.settings.thai;
+                self.settings = fresh.unwrap_or_default();
+                self.settings.thai = thai;
+                // The startup update check reads a setting, so it waits for a clean unlock.
+                if fresh.is_some() && self.settings.check_updates && !self.startup_check_done {
+                    self.startup_check_done = true;
+                    self.updater.check(ctx);
+                }
                 self.refresh();
             }
             Err(Error::TooManyAttempts { wait_secs }) => {
@@ -629,6 +700,37 @@ impl KeyVaultApp {
     // ------------------------------------------------------------------ list
 
     fn ui_list(&mut self, ui: &mut egui::Ui) {
+        if self.vault.as_ref().is_some_and(|v| v.is_tampered()) {
+            let t = |th: &'static str, en: &'static str| if self.settings.thai { th } else { en };
+            let mut accept = false;
+            egui::Frame::new()
+                .fill(theme::soft(DANGER))
+                .stroke(Stroke::new(1.0, DANGER))
+                .corner_radius(10)
+                .inner_margin(Margin::same(14))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(ic(I::WARNING, t("ไฟล์ห้องนิรภัยถูกแก้ไขจากภายนอก", "The vault file was changed outside KeyVault"))).strong().color(DANGER));
+                    ui.label(RichText::new(t(
+                        "มีคีย์ถูกลบ เพิ่ม หรือย้อนกลับเป็นค่าเก่า หรือมีการแก้การตั้งค่า โดยไม่ได้ทำผ่านแอปนี้ ตรวจรายการด้านล่างให้ดี ถ้าคุณไม่ได้ทำเอง ให้นำกลับจากไฟล์สำรองและเปลี่ยนรหัสผ่านหลัก ระหว่างนี้จะแก้ไขอะไรไม่ได้",
+                        "Keys were deleted, added or rolled back to older values, or settings were edited, without going through this app. Check the list below. If you did not do this, restore a backup and change the master password. Editing is blocked until you decide.",
+                    )).size(13.0));
+                    ui.add_space(4.0);
+                    accept = ui.button(ic(I::CHECK, t("ตรวจแล้ว ยอมรับข้อมูลตอนนี้", "I've checked it; accept the vault as it is"))).clicked();
+                });
+            ui.add_space(10.0);
+            if accept {
+                if let Some(v) = self.vault.as_mut()
+                    && let Err(e) = v.accept_current_contents()
+                {
+                    self.err(e);
+                }
+                self.settings = self
+                    .vault
+                    .as_ref()
+                    .and_then(|v| v.settings().ok())
+                    .unwrap_or(self.settings);
+            }
+        }
         let today = dates::today_days();
         let count = |f: &dyn Fn(&Entry) -> bool| self.entries.iter().filter(|e| f(e)).count();
         let n_expired = count(&|e| {
@@ -1066,6 +1168,12 @@ impl KeyVaultApp {
     }
 
     fn copy_secret(&mut self, id: i64) {
+        if self.vault.as_ref().is_some_and(|v| v.is_tampered()) {
+            return self.err(self.t(
+                "ยังคัดลอกไม่ได้: ตรวจคำเตือนด้านบนก่อน",
+                "Copy is blocked until you review the warning above",
+            ));
+        }
         let r = self.vault.as_ref().map(|v| v.reveal_secret(id));
         match r {
             Some(Ok(Some(s))) => {
@@ -1392,6 +1500,9 @@ impl KeyVaultApp {
         let mut do_restore = false;
         let mut do_import_details = false;
         let mut do_export_details = false;
+        let (mut do_check, mut do_install, mut do_restart) = (false, false, false);
+        let mut do_toggle_auto: Option<bool> = None;
+        let mut open_page: Option<String> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(760.0);
             theme::section(ui, &ic(I::SHIELD_CHECK, t("ความปลอดภัย", "Security")), |ui| {
@@ -1407,10 +1518,12 @@ impl KeyVaultApp {
                     "ทุกช่องเข้ารหัสเสมอ ทั้งค่าลับ ชื่อ ลิงก์ บันทึก วันหมดอายุ และไฟล์แนบ ถ้ามีคนได้ไฟล์ฐานข้อมูลไปจะรู้แค่ว่ามีคีย์กี่ตัว",
                     "Every field is always encrypted: values, names, links, notes, dates and attachments. Someone with the database file learns only how many keys there are.",
                 )).color(WEAK).size(12.5));
-                ui.label(RichText::new(t(
-                    "ล็อกทันทีเมื่อกด Win+L หรือเครื่องเข้าโหมด sleep",
-                    "Also locks right away on Win+L or when the computer sleeps.",
-                )).color(WEAK).size(12.5));
+                if cfg!(windows) {
+                    ui.label(RichText::new(t(
+                        "ล็อกทันทีเมื่อกด Win+L หรือเครื่องเข้าโหมด sleep",
+                        "Also locks right away on Win+L or when the computer sleeps.",
+                    )).color(WEAK).size(12.5));
+                }
                 do_save = theme::primary(ui, &ic(I::FLOPPY_DISK, t("บันทึกการตั้งค่า", "Save settings"))).clicked();
             });
             ui.add_space(10.0);
@@ -1422,8 +1535,8 @@ impl KeyVaultApp {
                     theme::field(&mut c[2], t("รหัสใหม่อีกครั้ง", "Repeat new"), egui::TextEdit::singleline(&mut *self.form.new_pw2).password(true));
                 });
                 ui.label(RichText::new(t(
-                    "เปลี่ยนแค่กุญแจที่ห่อไว้ ค่าลับทุกตัวยังอ่านได้เหมือนเดิม",
-                    "Only the wrapped vault key changes; every secret stays readable.",
+                    "ข้อมูลทั้งหมดจะถูกเข้ารหัสใหม่ด้วยกุญแจใหม่ รหัสผ่านเก่าใช้ไม่ได้อีก",
+                    "Everything is re-encrypted under a new key; the old password stops working.",
                 )).color(WEAK).size(12.5));
                 do_change = ui.button(ic(I::KEY, t("เปลี่ยนรหัสผ่าน", "Change password"))).clicked();
             });
@@ -1431,10 +1544,10 @@ impl KeyVaultApp {
 
             theme::section(ui, &ic(I::ARCHIVE, t("สำรองข้อมูล", "Backup")), |ui| {
                 ui.label(RichText::new(t(
-                    "ไฟล์สำรองเป็นไฟล์เข้ารหัสไฟล์เดียว ใช้รหัสผ่านหลักตอนส่งออก และต้องใช้รหัสเดียวกันตอนนำกลับ",
-                    "One encrypted file. It uses the master password at export time; you need that password to restore it.",
+                    "ไฟล์สำรองเป็นไฟล์เข้ารหัสไฟล์เดียว ใช้รหัสผ่านหลักตอนส่งออก ตอนนำกลับต้องใช้รหัสของไฟล์สำรองนั้น และห้องนิรภัยจะยังใช้รหัสผ่านหลักปัจจุบันของคุณ",
+                    "One encrypted file, locked with the master password at export time. To restore you need that file's password; afterwards the vault keeps your current master password.",
                 )).color(WEAK).size(13.0));
-                theme::field(ui, t("รหัสผ่านหลัก", "Master password"), egui::TextEdit::singleline(&mut *self.form.backup_pw).password(true));
+                theme::field(ui, t("รหัสผ่านหลักปัจจุบันของคุณ", "Your current master password"), egui::TextEdit::singleline(&mut *self.form.backup_pw).password(true));
                 ui.horizontal(|ui| {
                     do_export = theme::primary(ui, &ic(I::UPLOAD_SIMPLE, t("ส่งออกไฟล์สำรอง", "Export backup"))).clicked();
                     do_restore = ui.button(ic(I::DOWNLOAD_SIMPLE, t("นำกลับจากไฟล์สำรอง", "Restore backup"))).clicked();
@@ -1451,6 +1564,60 @@ impl KeyVaultApp {
                     do_import_details = ui.button(ic(I::DOWNLOAD_SIMPLE, t("นำเข้ารายละเอียด", "Import details"))).clicked();
                     do_export_details = ui.button(ic(I::UPLOAD_SIMPLE, t("ส่งออกรายละเอียด", "Export details"))).clicked();
                 });
+            });
+            ui.add_space(10.0);
+
+            theme::section(ui, &ic(I::CLOUD_ARROW_DOWN, t("อัปเดต", "Updates")), |ui| {
+                ui.label(RichText::new(format!("{} {}", t("เวอร์ชันนี้", "This version"), update::CURRENT)).strong());
+                ui.label(RichText::new(t(
+                    "ต่อเน็ตเฉพาะตอนกดตรวจสอบเท่านั้น (ถามแค่ GitHub ว่ามีเวอร์ชันใหม่ไหม ไม่ส่งข้อมูลใด ๆ ออกไป) ไฟล์อัปเดตต้องมีลายเซ็นดิจิทัลที่ตรงกับกุญแจในแอปถึงจะติดตั้ง",
+                    "Goes online only when you check (asks GitHub for the latest release; nothing about your vault is sent). An update installs only if its digital signature matches the key built into the app.",
+                )).color(WEAK).size(12.5));
+                ui.add_space(4.0);
+                let mut auto = self.settings.check_updates;
+                if ui.checkbox(&mut auto, t("ตรวจสอบตอนเปิดแอป", "Check when the app starts")).changed() {
+                    do_toggle_auto = Some(auto);
+                }
+                ui.add_space(4.0);
+                match &self.updater.state {
+                    update::State::Idle => {}
+                    update::State::Checking => {
+                        ui.horizontal(|ui| { ui.spinner(); ui.label(t("กำลังตรวจสอบ…", "Checking…")); });
+                    }
+                    update::State::UpToDate => {
+                        ui.colored_label(OK, ic(I::CHECK_CIRCLE, t("เป็นเวอร์ชันล่าสุดแล้ว", "You have the latest version")));
+                    }
+                    update::State::Available(r) => {
+                        ui.label(RichText::new(format!("{} {}", t("มีเวอร์ชันใหม่:", "New version:"), r.version)).strong().color(ACCENT));
+                        if !r.notes.trim().is_empty() {
+                            egui::ScrollArea::vertical().id_salt("notes").max_height(140.0).show(ui, |ui| {
+                                ui.label(RichText::new(r.notes.as_str()).size(12.5).color(WEAK));
+                            });
+                        }
+                        ui.horizontal(|ui| {
+                            do_install = theme::primary(ui, &ic(I::DOWNLOAD_SIMPLE, t("ดาวน์โหลดและติดตั้ง", "Download and install"))).clicked();
+                            if ui.button(ic(I::ARROW_SQUARE_OUT, t("ดูหน้ารีลีส", "Release page"))).clicked() {
+                                open_page = Some(r.page.clone());
+                            }
+                        });
+                    }
+                    update::State::Downloading(v) => {
+                        ui.horizontal(|ui| { ui.spinner(); ui.label(format!("{} {v}…", t("กำลังดาวน์โหลดและตรวจลายเซ็น", "Downloading and checking the signature of"))); });
+                    }
+                    update::State::Replaced(v) => {
+                        ui.colored_label(OK, ic(I::CHECK_CIRCLE, &format!("{} {v}", t("ติดตั้งแล้ว:", "Installed:"))));
+                        do_restart = theme::primary(ui, &ic(I::ARROWS_CLOCKWISE, t("เปิดแอปใหม่", "Restart now"))).clicked();
+                    }
+                    update::State::InstallerStarted => {
+                        ui.label(t("เปิดตัวติดตั้งแล้ว", "The installer has started."));
+                    }
+                    update::State::Failed(e) => {
+                        ui.colored_label(DANGER, format!("{} {e}", t("อัปเดตไม่สำเร็จ:", "Update failed:")));
+                    }
+                }
+                if !matches!(self.updater.state, update::State::Available(_) | update::State::Replaced(_)) {
+                    do_check = theme::ghost(ui, !self.updater.busy(), &ic(I::ARROWS_CLOCKWISE, t("ตรวจสอบอัปเดต", "Check for updates"))).clicked();
+                }
             });
             ui.add_space(20.0);
         });
@@ -1475,11 +1642,37 @@ impl KeyVaultApp {
         if do_export_details {
             self.export_details();
         }
+        if let Some(on) = do_toggle_auto {
+            self.settings.check_updates = on;
+            self.save_settings();
+        }
+        if do_check {
+            self.updater.check(ui.ctx());
+        }
+        if do_install {
+            self.updater.install(ui.ctx());
+        }
+        if let Some(url) = open_page {
+            let _ = webbrowser::open(&url);
+        }
+        if do_restart {
+            match update::restart() {
+                Ok(()) => {
+                    let ctx = ui.ctx().clone();
+                    self.lock(&ctx);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                Err(e) => self.err(e),
+            }
+        }
     }
 
     fn change_password(&mut self) {
         if self.form.new_pw.chars().count() < MIN_PASSWORD_CHARS {
-            return self.err(self.t("รหัสใหม่ต้องยาวอย่างน้อย 8 ตัวอักษร", "Use at least 8 characters"));
+            return self.err(self.t(
+                "รหัสใหม่ต้องยาวอย่างน้อย 12 ตัวอักษร (แนะนำเป็นคำหลายคำต่อกัน)",
+                "Use at least 12 characters (a few random words work well)",
+            ));
         }
         if *self.form.new_pw != *self.form.new_pw2 {
             return self.err(self.t("รหัสใหม่สองช่องไม่ตรงกัน", "The new passwords differ"));
@@ -1536,8 +1729,8 @@ impl KeyVaultApp {
     fn pick_backup(&mut self) {
         if self.form.backup_pw.is_empty() {
             return self.err(self.t(
-                "ใส่รหัสผ่านหลักของไฟล์สำรองก่อน",
-                "Enter the backup's master password first",
+                "ใส่รหัสผ่านหลักปัจจุบันของคุณก่อน",
+                "Enter your current master password first",
             ));
         }
         let Some(path) = rfd::FileDialog::new()
@@ -1553,14 +1746,16 @@ impl KeyVaultApp {
     }
 
     fn import_backup(&mut self, ctx: &egui::Context, file: &[u8]) {
-        let pw = Zeroizing::new(self.form.backup_pw.as_bytes().to_vec());
+        let master = Zeroizing::new(self.form.backup_pw.as_bytes().to_vec());
+        let backup_pw = Zeroizing::new(self.form.restore_pw.as_bytes().to_vec());
+        self.form.restore_pw.zeroize();
         let Some(v) = self.vault.as_mut() else { return };
-        match v.import_backup(file, &pw) {
+        match v.import_backup(file, &backup_pw, &master) {
             Ok(()) => {
                 self.lock(ctx);
                 self.ok(self.t(
-                    "นำกลับแล้ว ปลดล็อกด้วยรหัสผ่านของไฟล์สำรอง",
-                    "Restored. Unlock with the backup's master password.",
+                    "นำกลับแล้ว ปลดล็อกด้วยรหัสผ่านหลักปัจจุบันของคุณ",
+                    "Restored. Unlock with your current master password.",
                 ));
             }
             Err(e) => self.err(e),
@@ -1613,7 +1808,10 @@ impl KeyVaultApp {
         match std::fs::write(&path, seed::details_to_json(&items)) {
             Ok(()) => self.ok(format!(
                 "{} {}",
-                self.t("ส่งออกแล้ว:", "Exported:"),
+                self.t(
+                    "ส่งออกแล้ว (ไฟล์นี้ไม่ได้เข้ารหัส เก็บให้ดี):",
+                    "Exported (this file is NOT encrypted; keep it safe):"
+                ),
                 path.display()
             )),
             Err(e) => self.err(e),
@@ -1717,12 +1915,11 @@ impl KeyVaultApp {
                     "ข้อมูลทั้งหมดในห้องนิรภัยนี้จะถูกแทนที่ด้วยข้อมูลในไฟล์สำรอง",
                     "Everything in this vault will be replaced by the backup's contents.",
                 ));
-                ui.label(
-                    RichText::new(self.t(
-                        "ใช้รหัสผ่านหลักของไฟล์สำรองที่ใส่ไว้",
-                        "Uses the backup's master password you entered.",
-                    ))
-                    .color(WEAK),
+                let label = self.t("รหัสผ่านของไฟล์สำรอง", "The backup file's password");
+                theme::field(
+                    ui,
+                    label,
+                    egui::TextEdit::singleline(&mut *self.form.restore_pw).password(true),
                 );
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -1766,13 +1963,53 @@ impl eframe::App for KeyVaultApp {
         }
         self.clip.tick();
         self.poll_unlock(&ctx);
+        self.poll_update(&ctx);
         // Keep timers ticking while idle (cheap: one frame per second).
         ctx.request_repaint_after(Duration::from_secs(1));
 
         if let Some(msg) = self.open_error.clone() {
+            let mut move_aside = false;
+            let thai = self.settings.thai;
+            let t = |th: &'static str, en: &'static str| if thai { th } else { en };
             egui::CentralPanel::default().show(ui, |ui| {
-                ui.colored_label(DANGER, format!("Cannot open the database:\n{msg}"));
+                ui.add_space(24.0);
+                ui.label(RichText::new(ic(I::WARNING, t("เปิดไฟล์ห้องนิรภัยไม่ได้", "Cannot open the vault file"))).size(20.0).strong().color(DANGER));
+                ui.add_space(6.0);
+                ui.label(RichText::new(msg).color(WEAK));
+                if self.old_format {
+                    ui.add_space(12.0);
+                    ui.label(t(
+                        "ไฟล์นี้มาจากรุ่นทดสอบก่อนหน้า ย้ายไฟล์เดิมไปเก็บไว้ (ไม่ลบ) แล้วสร้างห้องนิรภัยใหม่ได้",
+                        "This file comes from an earlier test build. You can move it aside (it is kept, not deleted) and create a new vault.",
+                    ));
+                    ui.add_space(6.0);
+                    move_aside = theme::primary(ui, &ic(I::ARCHIVE, t("ย้ายไฟล์เดิมไปเก็บและเริ่มใหม่", "Move the old file aside and start fresh"))).clicked();
+                }
             });
+            if move_aside {
+                let stamp = keyvault::dates::now_unix();
+                let mut aside = self.db_path.clone().into_os_string();
+                aside.push(format!(".old-{stamp}"));
+                match std::fs::rename(&self.db_path, &aside)
+                    .map_err(Error::from)
+                    .and_then(|()| Vault::open(&self.db_path))
+                {
+                    Ok(v) => {
+                        self.vault = Some(v);
+                        self.open_error = None;
+                        self.old_format = false;
+                        self.screen = Screen::Create;
+                        let msg = format!(
+                            "{} {}",
+                            self.t("ย้ายไฟล์เดิมไปที่", "Old file moved to"),
+                            std::path::Path::new(&aside).display()
+                        );
+                        self.ok(msg);
+                    }
+                    Err(e) => self.err(e),
+                }
+            }
+            self.toast(&ctx);
             return;
         }
 

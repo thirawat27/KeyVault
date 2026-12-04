@@ -1,0 +1,152 @@
+name: Release
+
+# Push a tag like v0.2.0 (matching Cargo.toml) to build, sign and publish a release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          cargo_v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "$tag" != "$cargo_v" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match Cargo.toml version $cargo_v" >&2
+            exit 1
+          fi
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: [ci, version]
+    runs-on: windows-latest
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release
+      - name: WiX Toolset 3
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip -OutFile wix.zip
+          Expand-Archive wix.zip -DestinationPath "$env:RUNNER_TEMP\wix"
+          cargo install cargo-wix --locked
+      - name: MSI and portable exe
+        shell: pwsh
+        run: |
+          $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
+          cargo wix --no-build --nocapture -b "$env:RUNNER_TEMP\wix"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "$target\wix\keyvault-$env:V-x86_64.msi" dist\
+          Copy-Item "$target\release\keyvault.exe" "dist\keyvault-$env:V-windows-x86_64.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+
+  macos:
+    needs: [ci, version]
+    runs-on: macos-latest
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - name: Build universal binary
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          T=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
+          mkdir -p dist
+          lipo -create -output dist/keyvault-$V-macos-universal \
+            "$T/aarch64-apple-darwin/release/keyvault" "$T/x86_64-apple-darwin/release/keyvault"
+          codesign --force -s - dist/keyvault-$V-macos-universal
+      - name: App bundle
+        run: |
+          cargo run --example export_icons -- icons
+          iconutil -c icns icons/KeyVault.iconset -o icons/KeyVault.icns
+          APP=KeyVault.app
+          mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
+          cp dist/keyvault-$V-macos-universal $APP/Contents/MacOS/keyvault
+          cp icons/KeyVault.icns $APP/Contents/Resources/
+          sed "s/@VERSION@/$V/g" packaging/macos/Info.plist > $APP/Contents/Info.plist
+          codesign --force --deep -s - $APP
+          ditto -c -k --keepParent $APP dist/KeyVault-$V-macos-universal.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*
+
+  linux:
+    needs: [ci, version]
+    # The oldest supported runner, so the binary runs on older glibc too.
+    runs-on: ubuntu-22.04
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libgl1-mesa-dev libwayland-dev libx11-dev
+      - name: Build
+        run: |
+          cargo build --release
+          T=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
+          cargo run --example export_icons -- icons
+          mkdir -p dist pkg/keyvault-$V
+          cp "$T/release/keyvault" dist/keyvault-$V-linux-x86_64
+          cp "$T/release/keyvault" pkg/keyvault-$V/keyvault
+          cp icons/keyvault.png packaging/linux/keyvault.desktop README.md LICENSE pkg/keyvault-$V/
+          tar -C pkg -czf dist/keyvault-$V-linux-x86_64.tar.gz keyvault-$V
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+
+  publish:
+    needs: [version, windows, macos, linux]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libgl1-mesa-dev libwayland-dev libx11-dev
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Sign every file (Ed25519; checked against the key built into the app)
+        env:
+          KEYVAULT_SIGNING_KEY: ${{ secrets.KEYVAULT_SIGNING_KEY }}
+        run: |
+          test -n "$KEYVAULT_SIGNING_KEY" || { echo "KEYVAULT_SIGNING_KEY secret is missing" >&2; exit 1; }
+          cargo run --release --example release_sign -- sign dist/*
+          cargo run --release --example release_sign -- verify $(ls dist/* | grep -v '\.sig$')
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sed "s/@VERSION@/$V/g" .github/release-notes.md > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --title "KeyVault $V" --notes-file notes.md

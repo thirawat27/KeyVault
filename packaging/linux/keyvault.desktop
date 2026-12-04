@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=KeyVault
+GenericName=API key vault
+Comment=Offline, encrypted vault for API keys and tokens
+Exec=keyvault
+Icon=keyvault
+Terminal=false
+Categories=Utility;Security;
+Keywords=password;secret;token;api;key;

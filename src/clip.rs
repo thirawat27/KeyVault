@@ -26,7 +26,9 @@ impl Clip {
         self.board.as_mut()
     }
 
-    /// Copy a secret. On Windows it is kept out of clipboard history (Win+V) and cloud sync.
+    /// Copy a secret, marked so clipboard-history tools skip it: Windows clipboard history
+    /// (Win+V) and cloud sync, macOS clipboard managers that honour nspasteboard.org, and
+    /// Linux managers that honour the KDE password-manager hint.
     pub fn copy_secret(&mut self, value: SecretString, clear_after: Duration) -> bool {
         let Some(board) = self.board() else {
             return false;
@@ -42,7 +44,28 @@ impl Clip {
                 .text(value.expose_secret().to_owned())
                 .is_ok()
         };
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        let ok = {
+            use arboard::SetExtApple;
+            board
+                .set()
+                .exclude_from_history()
+                .text(value.expose_secret().to_owned())
+                .is_ok()
+        };
+        #[cfg(all(
+            unix,
+            not(any(target_os = "macos", target_os = "android", target_os = "emscripten"))
+        ))]
+        let ok = {
+            use arboard::SetExtLinux;
+            board
+                .set()
+                .exclude_from_history()
+                .text(value.expose_secret().to_owned())
+                .is_ok()
+        };
+        #[cfg(not(any(windows, unix)))]
         let ok = board.set_text(value.expose_secret().to_owned()).is_ok();
         if ok {
             self.pending = Some((value, Instant::now() + clear_after));

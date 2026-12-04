@@ -5,8 +5,9 @@
 mod app;
 mod clip;
 mod mark;
+mod os;
 mod theme;
-mod winsys;
+mod update;
 
 use eframe::egui;
 
@@ -36,7 +37,7 @@ fn main() -> eframe::Result {
 /// The window icon, drawn from the same geometry as the in-app logo.
 fn app_icon(n: u32) -> egui::IconData {
     egui::IconData {
-        rgba: mark::rgba(n),
+        rgba: keyvault::icon::rgba(n),
         width: n,
         height: n,
     }

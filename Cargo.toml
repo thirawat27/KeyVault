@@ -26,6 +26,10 @@ secrecy = "0.10.3"
 subtle = "2.6.1"
 zeroize = { version = "1.9.2", features = ["derive"] }
 
+# Update signatures (Ed25519) and checksums
+ed25519-dalek = "3.0.0"
+sha2 = "0.11.3"
+
 # Storage
 rusqlite = { version = "0.43.0", features = ["bundled", "serialize", "backup"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -33,17 +37,26 @@ serde_json = "1.0.154"
 directories = "6.0.0"
 
 # GUI (native, no web engine)
-eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow", "accesskit", "clipboard"] }
-arboard = "3.7.0"
+eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow", "accesskit", "clipboard", "wayland", "x11"] }
+# Text only; Wayland support through the data-control protocol.
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 webbrowser = "1.2.8"
 rfd = "0.18.0"
 egui-phosphor = "0.15.0"
 
+# Built-in updater: HTTPS (rustls, bundled roots) and swapping the running binary
+ureq = "3.5.2"
+self-replace = "1.5.1"
+tempfile = "3.27.0"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_RemoteDesktop", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_Globalization", "Win32_Graphics_Gdi"] }
 
+[target.'cfg(not(windows))'.dependencies]
+sys-locale = "0.3.2"
+
 [dev-dependencies]
-tempfile = "3.27.0"
+png = "0.18.1"
 
 # Argon2 is unbearably slow without optimisation; keep it fast in debug and test builds too.
 [profile.dev.package.argon2]

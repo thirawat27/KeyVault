@@ -1,8 +1,13 @@
-//! The only module allowed to use `unsafe`: small Win32 calls the safe crates do not cover.
+//! Operating-system hooks.
 //!
-//! - A hidden window that receives "session locked" (Win+L) and "going to sleep" broadcasts,
-//!   so the vault can lock itself.
-//! - Reading the Windows display language to pick Thai or English on first run.
+//! On Windows this is the only module allowed to use `unsafe`, for small Win32 calls the safe
+//! crates do not cover:
+//! - a hidden window that receives "session locked" (Win+L) and "going to sleep" broadcasts,
+//!   so the vault can lock itself;
+//! - reading the display language to pick Thai or English on first run.
+//!
+//! On macOS and Linux there is no lock/sleep hook (the idle auto-lock still applies), and the
+//! language comes from the system locale.
 #![allow(unsafe_code)]
 
 use std::sync::Arc;
@@ -119,13 +124,13 @@ mod imp {
     use super::LockSignal;
     pub fn start(_signal: LockSignal, _wake: Box<dyn Fn() + Send + Sync>) {}
     pub fn system_is_thai() -> bool {
-        std::env::var("LANG")
-            .map(|l| l.starts_with("th"))
-            .unwrap_or(false)
+        sys_locale::get_locale()
+            .or_else(|| std::env::var("LANG").ok())
+            .is_some_and(|l| l.to_lowercase().starts_with("th"))
     }
 }
 
-/// Start watching for Windows session lock and sleep. `wake` asks the UI to repaint.
+/// Start watching for session lock and sleep (Windows only). `wake` asks the UI to repaint.
 pub fn start_lock_watcher(wake: Box<dyn Fn() + Send + Sync>) -> LockSignal {
     let sig = LockSignal::default();
     imp::start(sig.clone(), wake);

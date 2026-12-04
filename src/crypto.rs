@@ -45,9 +45,13 @@ impl KdfParams {
 
     /// Bounds accepted from disk, so a crafted file cannot ask for absurd memory.
     pub fn validate(&self) -> Result<()> {
-        let ok = (8..=4 * 1024 * 1024).contains(&self.m_cost_kib)
+        // Upper bounds keep a tampered file or backup from making the app allocate
+        // gigabytes or spin for minutes: at most 1 GiB, and no more total work than the
+        // default memory at 64 passes.
+        let ok = (8..=1024 * 1024).contains(&self.m_cost_kib)
             && (1..=64).contains(&self.t_cost)
-            && (1..=16).contains(&self.p_cost);
+            && (1..=16).contains(&self.p_cost)
+            && u64::from(self.m_cost_kib) * u64::from(self.t_cost) <= 64 * 1024 * 64;
         if ok {
             Ok(())
         } else {

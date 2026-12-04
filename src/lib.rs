@@ -4,7 +4,9 @@
 pub mod crypto;
 pub mod dates;
 pub mod error;
+pub mod icon;
 pub mod model;
+pub mod release;
 pub mod seed;
 pub mod vault;
 

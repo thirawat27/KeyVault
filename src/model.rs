@@ -53,10 +53,11 @@ impl Kind {
 }
 
 /// The descriptive details of a key. Never contains the secret value.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, zeroize::Zeroize)]
 #[serde(default)]
 pub struct EntryMeta {
     pub name: String,
+    #[zeroize(skip)]
     pub kind: Kind,
     pub service: String,
     /// Where it is set, e.g. `owner/repo → secret NPM_TOKEN`.
@@ -126,6 +127,9 @@ pub struct Settings {
     pub clipboard_seconds: u32,
     /// Thai UI (true) or English (false).
     pub thai: bool,
+    /// Look for a new release when the app starts. Off by default: the app stays offline
+    /// unless asked.
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -134,6 +138,7 @@ impl Default for Settings {
             auto_lock_minutes: 5,
             clipboard_seconds: 30,
             thai: true,
+            check_updates: false,
         }
     }
 }

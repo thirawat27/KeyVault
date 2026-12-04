@@ -220,19 +220,24 @@ fn export_import_roundtrip() {
     w.create(b"other pw", P).unwrap();
     w.add_entry(&meta("will be replaced"), None).unwrap();
     assert!(matches!(
-        w.import_backup(&file, b"wrong"),
+        w.import_backup(&file, b"wrong", b"other pw"),
         Err(Error::WrongPassword)
     ));
     let mut bad = file.clone();
     let n = bad.len();
     bad[n - 1] ^= 1;
-    assert!(w.import_backup(&bad, PW).is_err());
-    assert!(w.import_backup(b"garbage", PW).is_err());
+    assert!(w.import_backup(&bad, PW, b"other pw").is_err());
+    assert!(w.import_backup(b"garbage", PW, b"other pw").is_err());
 
-    w.import_backup(&file, PW).unwrap();
+    // Restoring needs this vault's own password, and keeps it.
+    assert!(matches!(
+        w.import_backup(&file, PW, b"not mine"),
+        Err(Error::WrongPassword)
+    ));
+    w.import_backup(&file, PW, b"other pw").unwrap();
     assert!(!w.is_unlocked());
-    assert!(matches!(w.unlock(b"other pw"), Err(Error::WrongPassword)));
-    w.unlock(PW).unwrap();
+    assert!(matches!(w.unlock(PW), Err(Error::WrongPassword)));
+    w.unlock(b"other pw").unwrap();
     let list = w.list_entries().unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].meta.name, "A");
