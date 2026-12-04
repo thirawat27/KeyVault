@@ -22,6 +22,7 @@ allow = [
     "BSL-1.0",
     "MPL-2.0",
     "Unlicense",
+    "CDLA-Permissive-2.0", # webpki-roots: Mozilla's root certificate list (updater HTTPS)
 ]
 confidence-threshold = 0.9
 
