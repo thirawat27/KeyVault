@@ -130,6 +130,7 @@
                         Name='KeyVault'
                         Description='Encrypted, offline vault for API keys and tokens'
                         Target='[Bin]keyvault.exe'
+                        Icon='ProductICO'
                         WorkingDirectory='Bin'/>
                     <RegistryValue Root='HKCU' Key='Software\KeyVault' Name='StartMenuShortcut'
                         Type='integer' Value='1' KeyPath='yes'/>
@@ -168,14 +169,9 @@
         <SetProperty Id='ARPINSTALLLOCATION' Value='[APPLICATIONFOLDER]' After='CostFinalize'/>
 
         
-        <!--
-          Uncomment the following `Icon` and `Property` tags to change the product icon.
-
-          The product icon is the graphic that appears in the Add/Remove
-          Programs control panel for the application.
-        -->
-        <!--<Icon Id='ProductICO' SourceFile='wix\Product.ico'/>-->
-        <!--<Property Id='ARPPRODUCTICON' Value='ProductICO' />-->
+        <!-- The icon shown in Apps / Add or Remove Programs and on the Start menu shortcut. -->
+        <Icon Id='ProductICO' SourceFile='assets\keyvault.ico'/>
+        <Property Id='ARPPRODUCTICON' Value='ProductICO' />
 
         
         <!--
