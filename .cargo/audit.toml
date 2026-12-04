@@ -1,0 +1,9 @@
+# Informational "unmaintained" notices only (no vulnerability). These crates come from
+# AccessKit's Linux screen-reader bridge (accesskit_unix -> zbus) and are not compiled
+# into the Windows build. Re-check when eframe/accesskit update.
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0370", # zvariant unmaintained
+    "RUSTSEC-2026-0371", # zbus_names unmaintained
+    "RUSTSEC-2026-0372", # zvariant_derive unmaintained
+]

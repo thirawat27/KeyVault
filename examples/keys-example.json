@@ -1,0 +1,33 @@
+[
+  {
+    "name": "GITHUB_RELEASE_TOKEN",
+    "kind": "token",
+    "service": "GitHub",
+    "used_in": "your-name/your-repo → Actions secret GITHUB_RELEASE_TOKEN",
+    "request_url": "https://github.com/settings/tokens/new",
+    "manage_url": "https://github.com/settings/tokens",
+    "scopes": "public_repo",
+    "expires_at": "2027-06-30",
+    "notes": "Opens release PRs. Example entry: replace with your own.",
+    "tags": "release, github"
+  },
+  {
+    "name": "NPM_TOKEN",
+    "kind": "token",
+    "service": "npm",
+    "used_in": "your-name/your-package → Actions secret NPM_TOKEN",
+    "request_url": "https://www.npmjs.com/settings/~/tokens",
+    "manage_url": "https://www.npmjs.com/settings/~/tokens",
+    "scopes": "Automation",
+    "notes": "ตัวอย่างหมายเหตุภาษาไทย: ใช้ publish แพ็กเกจ",
+    "tags": "release, npm"
+  },
+  {
+    "name": "SIGNING_KEY",
+    "kind": "private_key",
+    "service": "GPG",
+    "used_in": "your-name/your-repo → Actions secret SIGNING_KEY",
+    "notes": "Attach the exported private key file in the app (Attachments).",
+    "tags": "signing"
+  }
+]

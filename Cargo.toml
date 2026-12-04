@@ -1,0 +1,58 @@
+[package]
+name = "keyvault"
+version = "0.1.0"
+edition = "2024"
+description = "Local, offline, encrypted vault for API keys and tokens, with where-used and renew links"
+license = "MIT"
+authors = ["KeyVault contributors"]
+readme = "README.md"
+keywords = ["password-manager", "secrets", "vault", "offline", "egui"]
+categories = ["cryptography", "gui"]
+
+[lib]
+name = "keyvault"
+path = "src/lib.rs"
+
+[[bin]]
+name = "keyvault"
+path = "src/main.rs"
+
+[dependencies]
+# Crypto: audited RustCrypto crates only.
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+getrandom = "0.4.3"
+secrecy = "0.10.3"
+subtle = "2.6.1"
+zeroize = { version = "1.9.2", features = ["derive"] }
+
+# Storage
+rusqlite = { version = "0.43.0", features = ["bundled", "serialize", "backup"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+directories = "6.0.0"
+
+# GUI (native, no web engine)
+eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow", "accesskit", "clipboard"] }
+arboard = "3.7.0"
+webbrowser = "1.2.8"
+rfd = "0.18.0"
+egui-phosphor = "0.15.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_RemoteDesktop", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_Globalization", "Win32_Graphics_Gdi"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+# Argon2 is unbearably slow without optimisation; keep it fast in debug and test builds too.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
