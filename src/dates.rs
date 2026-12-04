@@ -57,6 +57,29 @@ pub fn format_ymd(days: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+pub fn days_in_month(y: i64, m: u32) -> u32 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+        _ => 28,
+    }
+}
+
+/// Day of the week, 0 = Monday … 6 = Sunday (1970-01-01 was a Thursday).
+pub fn weekday(days: i64) -> u32 {
+    (days + 3).rem_euclid(7) as u32
+}
+
+/// The same day `n` months later (or earlier), kept inside the target month:
+/// 31 January + 1 month is 28 or 29 February.
+pub fn add_months(days: i64, n: i64) -> i64 {
+    let (y, m, d) = civil_from_days(days);
+    let total = y * 12 + i64::from(m) - 1 + n;
+    let (ny, nm) = (total.div_euclid(12), (total.rem_euclid(12) + 1) as u32);
+    days_from_civil(ny, nm, d.min(days_in_month(ny, nm)))
+}
+
 pub fn format_unix_date(secs: i64) -> String {
     format_ymd(secs.div_euclid(86_400))
 }
@@ -100,6 +123,20 @@ mod tests {
         assert_eq!(parse_ymd("1970-01-01"), Some(0));
         assert_eq!(parse_ymd("2026-02-31"), None);
         assert_eq!(parse_ymd("nope"), None);
+    }
+
+    #[test]
+    fn calendar_helpers() {
+        assert_eq!(days_in_month(2024, 2), 29);
+        assert_eq!(days_in_month(2026, 2), 28);
+        assert_eq!(days_in_month(2000, 2), 29);
+        assert_eq!(days_in_month(2100, 2), 28);
+        assert_eq!(weekday(0), 3); // 1970-01-01, Thursday
+        assert_eq!(weekday(parse_ymd("2026-12-07").unwrap()), 0); // Monday
+        let jan31 = parse_ymd("2026-01-31").unwrap();
+        assert_eq!(format_ymd(add_months(jan31, 1)), "2026-02-28");
+        assert_eq!(format_ymd(add_months(jan31, 12)), "2027-01-31");
+        assert_eq!(format_ymd(add_months(jan31, -2)), "2025-11-30");
     }
 
     #[test]

@@ -14,9 +14,11 @@ forget: **what each key is for, where it is set, and where to get a new one.**
 | ![Unlock screen](docs/screenshots/unlock.png) | ![Edit screen](docs/screenshots/edit.png) | ![Settings screen](docs/screenshots/settings.png) |
 
 <details>
-<summary>ภาษาไทย (Thai UI)</summary>
+<summary>ภาษาไทย (Thai UI) and the expiry calendar</summary>
 
 ![KeyVault in Thai](docs/screenshots/list-th.png)
+
+![Expiry calendar: days, and the month and year picker](docs/screenshots/calendar-th.png)
 
 </details>
 
@@ -45,6 +47,17 @@ All screenshots use the demo vault from `examples/demo_vault.rs`; every value in
 - Expiry badges: red when expired, yellow within 30 days. Summary tiles show how many keys
   are expired, expiring soon, or still have no value.
 - Search, filter by service or tag.
+- **Less typing**: pick a known service (GitHub, OpenAI, Anthropic, Stripe, AWS, npm, PyPI
+  and more) and the name, kind and links fill themselves in; paste a value and the app
+  recognises the service from how the key starts. Tags you already use are one click away.
+- **Expiry calendar**: pick a date from a calendar (jump by month or year, or open the
+  month and year grid), or use the quick choices +30 days, +90 days, +6 months, +1 year
+  and Never.
+- Keyboard shortcuts: **Ctrl+F** search, **Ctrl+N** add a key, **Ctrl+S** save,
+  **Esc** cancel or clear the search, **Ctrl+L** lock (Cmd on macOS).
+- Smooth, quiet UI: short fades and hover transitions, and optional sound cues for copy,
+  unlock, lock, save and delete (generated in the app, no audio files; turn them off in
+  Settings). The layout adapts to narrow windows and scales up in large ones.
 - Encrypted file attachments (for example a signing `.key` file or an exported GPG key).
 - Locks automatically after 5 idle minutes (configurable). On Windows it also locks on
   Win+L and when the computer goes to sleep.
@@ -86,7 +99,8 @@ $env:KEYVAULT_DB = "E:\keyvault.db"; keyvault
 ### From source
 
 You need the Rust toolchain (stable). On Linux also install
-`libxkbcommon-dev libgl1-mesa-dev libwayland-dev libx11-dev` (Debian/Ubuntu names).
+`libxkbcommon-dev libgl1-mesa-dev libwayland-dev libx11-dev libasound2-dev pkg-config`
+(Debian/Ubuntu names).
 
 ```powershell
 git clone https://github.com/thirawat27/KeyVault

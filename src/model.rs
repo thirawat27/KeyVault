@@ -130,6 +130,8 @@ pub struct Settings {
     /// Look for a new release when the app starts. Off by default: the app stays offline
     /// unless asked.
     pub check_updates: bool,
+    /// Short sound cues for copy, unlock, lock, save and delete.
+    pub sounds: bool,
 }
 
 impl Default for Settings {
@@ -139,6 +141,7 @@ impl Default for Settings {
             clipboard_seconds: 30,
             thai: true,
             check_updates: false,
+            sounds: true,
         }
     }
 }

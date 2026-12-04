@@ -1,6 +1,6 @@
 [package]
 name = "keyvault"
-version = "0.1.1"
+version = "1.0.0"
 edition = "2024"
 description = "Local, offline, encrypted vault for API keys and tokens, with where-used and renew links"
 license = "MIT"
@@ -48,6 +48,7 @@ egui-phosphor = "0.15.0"
 ureq = "3.5.2"
 self-replace = "1.5.1"
 tempfile = "3.27.0"
+rodio = { version = "0.23.0", default-features = false, features = ["playback"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_RemoteDesktop", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_Globalization", "Win32_Graphics_Gdi"] }

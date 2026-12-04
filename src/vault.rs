@@ -439,6 +439,7 @@ impl Vault {
             clipboard_seconds: num("clipboard_seconds", d.clipboard_seconds)?.clamp(5, 600),
             thai: self.setting("thai")?.map(|v| v == "1").unwrap_or(d.thai),
             check_updates: self.setting("check_updates")?.as_deref() == Some("1"),
+            sounds: self.setting("sounds")?.as_deref() != Some("0"),
         })
     }
 
@@ -467,6 +468,7 @@ impl Vault {
         )?;
         self.set_setting("thai", if s.thai { "1" } else { "0" })?;
         self.set_setting("check_updates", if s.check_updates { "1" } else { "0" })?;
+        self.set_setting("sounds", if s.sounds { "1" } else { "0" })?;
         reseal_index(&self.conn, key)?;
         tx.commit()?;
         Ok(())

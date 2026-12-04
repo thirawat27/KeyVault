@@ -4,8 +4,10 @@
 
 mod app;
 mod clip;
+mod datepick;
 mod mark;
 mod os;
+mod sound;
 mod theme;
 mod update;
 
@@ -22,8 +24,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("KeyVault")
-            .with_inner_size([1000.0, 700.0])
-            .with_min_inner_size([640.0, 420.0])
+            .with_inner_size([1180.0, 780.0])
+            .with_min_inner_size([960.0, 640.0])
             .with_icon(std::sync::Arc::new(app_icon(128))),
         ..Default::default()
     };

@@ -18,6 +18,14 @@ Every file has an Ed25519 `.sig` checked by the updater, and `SHA256SUMS.txt` li
 sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
 
+## New in 1.0
+
+- Redesigned interface: consistent buttons, fields and dropdowns, a sidebar with counts, summary tiles, and layouts that adapt to narrow windows and scale up in large ones.
+- Expiry calendar with month and year jumps, a month and year grid, and quick choices (+30 days to +1 year, Never).
+- Less typing: pick a known service to fill in the name, kind and links; a pasted value is recognised by how it starts; existing tags are one click away.
+- Shortcuts: Ctrl+F search, Ctrl+N add, Ctrl+S save, Esc cancel, Ctrl+L lock.
+- Smooth fades and hover transitions, and quiet sound cues for copy, unlock, lock, save and delete (can be turned off in Settings).
+
 ## Highlights
 
 - Every field is encrypted (Argon2id + XChaCha20-Poly1305): values, details, attachment names and contents.
